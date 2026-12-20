@@ -1,6 +1,6 @@
 # Files Editor
 
-An editable file browser for the folder of the focused pane: a lazy-folding tree with git status marks, syntax-highlighted in-place editing with conflict-safe saves, contain-fitted image previews, and a right-click menu (open, reveal, copy, create, rename, duplicate, trash) that runs on this machine or on a remote Herdr machine.
+An editable file browser for the folder of the focused pane: a lazy-folding tree with git status marks, syntax-highlighted in-place editing with conflict-safe saves, contain-fitted image previews, and a right-click menu (open, reveal, copy, create, rename, duplicate, trash) that runs on this machine or on a remote Herdr machine (remote files open read-only — saving writes on this computer only).
 
 ![files-editor Files panel](preview.png)
 
@@ -28,17 +28,17 @@ An editable file browser for the folder of the focused pane: a lazy-folding tree
 
 - `directory(path, on)`: one `sh -c` loop printing NUL-separated `kind\0name` pairs (skips `.git`, caps at 500, ends with `test -d` so a missing/non-folder path exits non-zero); native `fs.readdir` on Windows-local.
 - `statInfo(path, on)`: BSD/GNU `stat` via sh, or one PowerShell `Get-Item` on Windows-local; `{mtime, size}` or null.
-- `showText`: `readTextFile` (1 MiB cap); NUL byte → binary message; ≥950 KB of text → stat to decide read-only (and clip the display at 400 KB with a truncation note); otherwise an `EditorState` with theme-derived syntax colours (`ansi1`–`ansi6`, `dim`) and a `change` listener that sets `dirty`.
-- `save`: `writeTextFile(abs, text, original)` — the third argument makes the write fail when the file changed on disk since open; success sets `Saved`, failure shows `Save failed — changed on disk` plus a `notify` asking to reopen. No-ops while read-only or with no file open.
-- `showImage`: stats the file, gets dimensions (SVG via `viewBox`/width/height; PNG/JPEG/GIF/BMP via `compat.js` header parsing; anything else via `sips` on macOS, else the unsupported message), then copies the bytes into `data/files-editor/imgcache/<hash>.<ext>` keyed by `path|mtime|size` (djb2-style `hash`, base 36) so `image()` (which resolves against the app folder) always shows the current version. Remote roots get the local-only message before any I/O.
-- `pruneCache` (init only): keeps the first 100 cache entries; eviction order never affects correctness.
+- `showText`: `readTextFile` (1 MiB cap); NUL byte → binary message; ≥950 KB of text → stat to decide read-only (and clip the display at 400 KB with a truncation note); remote files (`on` set) are also read-only — `writeTextFile` writes on this computer only, so saving a remote file would target the local path of the same name. Otherwise an `EditorState` with theme-derived syntax colours (`ansi1`–`ansi6`, `dim`) and a `change` listener that sets `dirty`.
+- `save`: `writeTextFile(abs, text, original)` — the third argument makes the write fail when the file changed on disk since open; success sets `Saved`, failure shows the real reject reason in the status line plus a `notify`. A save attempted on a remote read-only file explains why with an info toast. No-ops with no file open.
+- `showImage`: stats the file (refuses above 100 MB), gets dimensions (SVG via `viewBox`/width/height; PNG/JPEG/GIF/BMP via `compat.js` header parsing; anything else via `sips` on macOS, else the unsupported message), then copies the bytes into `data/files-editor/imgcache/<hash>.<ext>` keyed by `path|mtime|size` (djb2-style `hash`, base 36) so `image()` (which resolves against the app folder) always shows the current version. Remote roots and WSL files (the app's native fs cannot resolve the distro's paths) get their message before any I/O. The staleness check runs before the cache write, so navigating away skips it.
+- `pruneCache` (init only): keeps the 100 newest cache entries by `fs.stat` mtime (the cache is local, so stat is available); eviction order never affects correctness.
 
 ### Menu, dialogs and destructive actions
 
-- `menuEntries(menu)` builds the row list (separators as `null`): row → Open / (folder: New File…, New Folder… | local file: Open in Default App) / Reveal in Finder / Copy Relative Path / Copy Absolute Path / Copy Name / Copy Contents (non-images) / Rename… / Duplicate / Move to Trash… / Refresh; empty tree → New File…, New Folder…, Open in Finder, Copy Folder Path, Refresh. Remote (`menu.on`) rows drop the local-only actions (default app, reveal, contents).
+- `menuEntries(menu)` builds the row list (separators as `null`): row → Open / (folder: New File…, New Folder… | local file: Open in Default App) / Reveal in Finder / Copy Relative Path / Copy Absolute Path / Copy Name / Copy Contents (non-images) / Rename… / Duplicate / Move to Trash… / Refresh; empty tree → New File…, New Folder…, Open in Finder, Copy Folder Path, Refresh. Remote (`menu.on`) rows drop the local-only actions (default app, reveal) — Copy Contents still works remotely through `readTextFile` with the machine target.
 - `choose(id)` closes the popup and dispatches: `open`/`refresh` go through `run()` commands; copies use `cx.write_to_clipboard` + a toast; create/rename/trash open the dialog overlay **from the same mod** (`openOverlay({mod: "files-editor", props: {dialog}})`) so the popup, dialog and panel share one codebase.
-- `create`: sh `mkdir`/`: >` (exit 4 = exists, 5 = failed) or native fs on Windows-local; duplicate-name errors surface inline in the dialog. `rename`: sh `mv` or PowerShell `Move-Item -LiteralPath` (atomic where possible, folders included); same-name closes the dialog. `duplicate`: sh loop picking `X copy.ext` / `X copy 2.ext` then `cp -R`, or a recursive `copyTree` with the same naming on Windows-local. `trash`: macOS `~/.Trash`, Linux `~/.local/share/Trash/files`, Windows Recycle Bin via `Microsoft.VisualBasic.FileIO.FileSystem` + `OnlyErrorDialogs` (never pops UI); collisions get `.1`, `.2`… suffixes; the root path is refused; failures show the real stderr in the dialog and a toast. Every success fires `files-editor.refresh` and a success toast.
-- `launchDefault` / `reveal`: `open` (macOS), `cmd /c start` / `explorer /select,` (Windows-local), `xdg-open` (Linux, and WSL) — with an error toast on non-zero exit.
+- `create`: sh `mkdir`/`: >` (exit 4 = exists, 5 = failed) or native fs on Windows-local; duplicate-name errors surface inline in the dialog. `rename`: sh `mv` or PowerShell `Move-Item -LiteralPath` (atomic where possible, folders included); same-name closes the dialog. `duplicate`: sh loop picking `X copy.ext` / `X copy 2.ext` then `cp -R`, or a recursive `copyTree` with the same naming on Windows-local. `trash`: macOS `~/.Trash`, Linux `~/.local/share/Trash/files` **plus a `.trashinfo` in `~/.local/share/Trash/info`** (freedesktop spec: `Path` = the raw absolute source path, `DeletionDate`) so file managers can put the item back, Windows Recycle Bin via `Microsoft.VisualBasic.FileIO.FileSystem` + `OnlyErrorDialogs` (never pops UI); collisions get `.1`, `.2`… suffixes; the root path is refused; failures show the real stderr in the dialog and a toast. Every success fires `files-editor.refresh` and a success toast.
+- `launchDefault` / `reveal`: `open` (macOS), `cmd /c start` / `explorer /select,` (Windows-local), `xdg-open` (Linux, and WSL). explorer.exe exits non-zero even on success, so on Windows only a failed start is reported; elsewhere a non-zero exit shows the error toast.
 
 ### Rendering details
 
@@ -62,14 +62,15 @@ An editable file browser for the folder of the focused pane: a lazy-folding tree
 - **PowerShell literals.** Every path handed to PowerShell goes through `windowsLiteral` (single-quoted, slashes → backslashes, inner quotes doubled); passing raw strings re-opens the injection/quoting bugs this mod fixed.
 - **Conflict-safe saves are load-bearing.** `writeTextFile`'s expected-original argument is the only thing stopping a silent clobber of an editor's changes; keep it.
 - **`on` must travel with every path.** Menu, dialog and action props carry `on` (the machine key); dropping it silently targets the local machine instead of the remote one.
-- **Caps are deliberate.** 500/folder, 5,000 total, 512 KiB editable, 1 MiB readable, 100 cache entries — the panel announces the list cap instead of truncating silently.
+- **Caps are deliberate.** 500/folder, 5,000 total, 512 KiB editable, 1 MiB readable, 100 MB image preview, 100 cache entries — the panel announces the list cap instead of truncating silently.
+- **Remote files are read-only.** `writeTextFile` has no machine target — it writes on this computer. Opening a remote file editable would save it to the local path of the same name (usually failing, sometimes clobbering an unrelated local file), so remote files open read-only and a save attempt explains that.
 
 ## Done when
 
 - `herdr-app check ~/.config/herdr-app/mods/files-editor` exits `0` and `herdr-app status` reports no errors.
 - The panel shows the focused pane's folder; expanding folders loads lazily; switching space/tab and back restores open folders and the open file.
 - Inside a git repo, added/modified/deleted/conflicted files carry their tinted mark; outside one, the tree is unmarked and nothing errors.
-- Editing a text file and saving (button or ⌘S) writes the file; saving after an external change reports the conflict instead of overwriting.
-- An image opens contain-fitted with its dimensions; a remote machine's image explains it is local-only.
-- Right-click creates/renames/duplicates/trashes with inline errors, and trashed files land in the system Trash/Recycle Bin.
+- Editing a text file and saving (button or ⌘S) writes the file; saving after an external change reports the conflict instead of overwriting. A file on a remote machine opens read-only and a save attempt says why.
+- An image opens contain-fitted with its dimensions; a remote machine's image and a WSL file each explain why they are not previewed.
+- Right-click creates/renames/duplicates/trashes with inline errors, and trashed files land in the system Trash/Recycle Bin — on Linux with a `.trashinfo` so they can be put back.
 - On native Windows the same operations run through the PowerShell/fs paths (including WSL via the sh paths), and paths with spaces/apostrophes survive.
