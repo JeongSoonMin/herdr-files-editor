@@ -2,7 +2,9 @@
 
 An editable **Files** panel for [Herdr](https://herdr.dev): a file browser for the focused pane's folder with syntax-highlighted in-place editing, image previews, git status marks and a right-click menu that creates, renames, duplicates and trashes files — on this machine and on remote machines Herdr is connected to.
 
-![files-editor Files panel](preview.png)
+![files-editor intro card](preview.png)
+
+*The image above is the intro card — headline, feature pills and a live screenshot — and the preview the Herdr gallery shows.*
 
 ## Quick Install (via Herdr Agent)
 
